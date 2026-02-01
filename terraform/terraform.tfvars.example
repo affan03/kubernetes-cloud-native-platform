@@ -1,0 +1,37 @@
+# Copy this file to terraform.tfvars and fill in your values
+# cp terraform.tfvars.example terraform.tfvars
+
+resource_group_name = "notes-app-rg"
+location            = "eastus"
+environment         = "dev"
+
+# PostgreSQL Configuration
+postgres_server_name    = "notes-postgres"
+postgres_admin_username = "postgresadmin"
+postgres_admin_password = "ChangeMe123!@#" # Change this to a strong password
+postgres_sku_name       = "B_Standard_B1ms" # Options: B_Standard_B1ms, GP_Standard_D2s_v3, etc.
+postgres_storage_mb      = 32768
+postgres_version         = "15"
+
+# AKS Configuration
+aks_cluster_name = "notes-aks"
+aks_node_count   = 2
+aks_vm_size      = "Standard_B2s" # Options: Standard_B2s, Standard_D2s_v3, etc.
+aks_dns_prefix   = "notes-aks"
+
+# Container Registry
+acr_name = "notesacr"
+
+# Networking
+vnet_address_space            = ["10.0.0.0/16"]
+aks_subnet_address_prefix     = "10.0.1.0/24"
+postgres_subnet_address_prefix = "10.0.2.0/24"
+
+# Tags
+tags = {
+  Environment = "dev"
+  Project     = "notes-app"
+  ManagedBy   = "terraform"
+  Owner       = "your-team"
+}
+

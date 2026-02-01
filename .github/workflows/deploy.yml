@@ -1,0 +1,148 @@
+name: Deploy to Kubernetes
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'terraform/k8s/**'
+      - '.github/workflows/deploy.yml'
+  workflow_dispatch:
+    inputs:
+      run_migrations:
+        description: 'Run database migrations'
+        required: false
+        type: boolean
+        default: true
+      image_tag:
+        description: 'Docker image tag to deploy'
+        required: false
+        type: string
+        default: 'latest'
+
+env:
+  NAMESPACE: notes-app
+
+jobs:
+  deploy:
+    name: Deploy to AKS
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+    defaults:
+      run:
+        working-directory: ./terraform
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Configure Azure credentials
+        uses: azure/login@v1
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Install kubectl
+        uses: azure/setup-kubectl@v3
+        with:
+          version: 'latest'
+
+      - name: Get AKS credentials
+        run: |
+          RESOURCE_GROUP=${{ secrets.AKS_RESOURCE_GROUP }}
+          AKS_NAME=${{ secrets.AKS_CLUSTER_NAME }}
+          az aks get-credentials --resource-group $RESOURCE_GROUP --name $AKS_NAME --overwrite-existing
+
+      - name: Verify cluster connection
+        run: kubectl cluster-info
+        continue-on-error: false
+
+      - name: Create namespace
+        run: kubectl apply -f k8s/namespace.yaml
+
+      - name: Create or update PostgreSQL secret
+        run: |
+          kubectl create secret generic postgres-secret \
+            --from-literal=DB_HOST="${{ secrets.POSTGRES_FQDN }}" \
+            --from-literal=DB_PORT="5432" \
+            --from-literal=DB_NAME="notes_db" \
+            --from-literal=DB_USER="${{ secrets.POSTGRES_ADMIN_USERNAME }}" \
+            --from-literal=DB_PASSWORD="${{ secrets.POSTGRES_ADMIN_PASSWORD }}" \
+            --from-literal=JWT_SECRET="${{ secrets.JWT_SECRET }}" \
+            -n ${{ env.NAMESPACE }} \
+            --dry-run=client -o yaml | kubectl apply -f -
+
+      - name: Update deployment manifests with ACR
+        run: |
+          ACR_SERVER="${{ secrets.ACR_NAME }}"
+          IMAGE_TAG="${{ github.event.inputs.image_tag || 'latest' }}"
+          
+          # Update backend deployment
+          sed -i "s|REPLACE_WITH_ACR_LOGIN_SERVER|$ACR_SERVER|g" k8s/backend-deployment.yaml
+          sed -i "s|:latest|:$IMAGE_TAG|g" k8s/backend-deployment.yaml
+          
+          # Update frontend deployment
+          sed -i "s|REPLACE_WITH_ACR_LOGIN_SERVER|$ACR_SERVER|g" k8s/frontend-deployment.yaml
+          sed -i "s|:latest|:$IMAGE_TAG|g" k8s/frontend-deployment.yaml
+          
+          # Update migration job
+          sed -i "s|REPLACE_WITH_ACR_LOGIN_SERVER|$ACR_SERVER|g" k8s/job-migrate.yaml
+          sed -i "s|:latest|:$IMAGE_TAG|g" k8s/job-migrate.yaml
+
+      - name: Run database migrations
+        if: ${{ github.event.inputs.run_migrations != 'false' }}
+        run: |
+          # Delete old migration job if exists
+          kubectl delete job db-migrate -n ${{ env.NAMESPACE }} --ignore-not-found=true
+          
+          # Apply migration job
+          kubectl apply -f k8s/job-migrate.yaml
+          
+          # Wait for completion
+          kubectl wait --for=condition=complete --timeout=300s job/db-migrate -n ${{ env.NAMESPACE }} || true
+          
+          # Show logs
+          kubectl logs -n ${{ env.NAMESPACE }} job/db-migrate || true
+
+      - name: Deploy backend
+        run: |
+          kubectl apply -f k8s/backend-deployment.yaml
+          kubectl rollout status deployment/notes-backend -n ${{ env.NAMESPACE }} --timeout=5m
+
+      - name: Deploy frontend
+        run: |
+          kubectl apply -f k8s/frontend-deployment.yaml
+          kubectl rollout status deployment/notes-frontend -n ${{ env.NAMESPACE }} --timeout=5m
+
+      - name: Get deployment status
+        run: |
+          echo "## Deployment Status" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Pods" >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          kubectl get pods -n ${{ env.NAMESPACE }} >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Services" >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          kubectl get services -n ${{ env.NAMESPACE }} >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+
+      - name: Get frontend URL
+        id: frontend-url
+        run: |
+          EXTERNAL_IP=$(kubectl get service notes-frontend -n ${{ env.NAMESPACE }} -o jsonpath='{.status.loadBalancer.ingress[0].ip}' || echo "pending")
+          echo "url=http://$EXTERNAL_IP" >> $GITHUB_OUTPUT
+          echo "Frontend URL: http://$EXTERNAL_IP" >> $GITHUB_STEP_SUMMARY
+
+      - name: Health check
+        run: |
+          echo "Waiting for services to be ready..."
+          sleep 30
+          
+          # Check backend health
+          BACKEND_POD=$(kubectl get pods -n ${{ env.NAMESPACE }} -l app=notes-backend -o jsonpath='{.items[0].metadata.name}')
+          if [ ! -z "$BACKEND_POD" ]; then
+            kubectl exec -n ${{ env.NAMESPACE }} $BACKEND_POD -- wget -qO- http://localhost:5000/health || echo "Backend health check failed"
+          fi
+

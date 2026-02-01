@@ -1,0 +1,40 @@
+.rich-text-editor {
+  background: white;
+  border-radius: 8px;
+}
+
+.rich-text-editor .ql-container {
+  min-height: 300px;
+  font-size: 16px;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
+    'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue', sans-serif;
+}
+
+.rich-text-editor .ql-editor {
+  min-height: 300px;
+  padding: 20px;
+}
+
+.rich-text-editor .ql-editor.ql-blank::before {
+  font-style: normal;
+  color: #999;
+}
+
+.rich-text-editor .ql-toolbar {
+  border-top-left-radius: 8px;
+  border-top-right-radius: 8px;
+  border-bottom: 1px solid #e0e0e0;
+  background: #f8f9fa;
+  padding: 12px;
+}
+
+.rich-text-editor .ql-container {
+  border-bottom-left-radius: 8px;
+  border-bottom-right-radius: 8px;
+  border: 1px solid #e0e0e0;
+}
+
+.rich-text-editor .ql-container.ql-snow {
+  border-top: none;
+}
+

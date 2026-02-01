@@ -1,0 +1,21 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-migrate
+  namespace: notes-app
+spec:
+  template:
+    spec:
+      containers:
+      - name: migrate
+        image: REPLACE_WITH_ACR_LOGIN_SERVER/notes-backend:latest
+        command: ["sh", "-c", "npm run migrate"]
+        envFrom:
+        - secretRef:
+            name: postgres-secret
+        env:
+        - name: NODE_ENV
+          value: "production"
+      restartPolicy: Never
+  backoffLimit: 3
+
